@@ -1,5 +1,5 @@
 import { routeInsertion, type StopRequest, type StopStrategy } from "./stop-strategies.ts";
-import { hallCallKey, type HallCall, type TravelDirection } from "./hall-call.ts";
+import { hallCallKey, passengerPickup, type HallCall, type TravelDirection } from "./hall-call.ts";
 import type { Passenger } from "./passenger.ts";
 
 export type Direction = TravelDirection | "idle";
@@ -7,6 +7,11 @@ export type Direction = TravelDirection | "idle";
 export interface StopService {
   readonly floor: number;
   readonly pickupDirection: TravelDirection | undefined;
+}
+
+export interface PickupResult extends StopService {
+  readonly pickupDirection: TravelDirection;
+  readonly leftBehind: readonly Passenger[];
 }
 
 export interface ElevatorSnapshot {
@@ -22,11 +27,10 @@ export interface ElevatorSnapshot {
 }
 
 export class Elevator {
-  // Shared weak membership prevents one person occupying multiple elevators.
-  private static readonly boardedPassengers = new WeakSet<Passenger>();
   private readonly id: number;
   private readonly capacity: number;
   private readonly passengers = new Map<string, Passenger>();
+  private readonly pickups = new Map<string, Passenger[]>();
   private readonly stopStrategy: StopStrategy;
   private currentFloor: number;
   private direction: Direction = "idle";
@@ -57,41 +61,43 @@ export class Elevator {
     };
   }
 
-  board(passenger: Passenger): boolean {
-    if (Elevator.boardedPassengers.has(passenger)) return false;
-    if (passenger.startFloor !== this.currentFloor) {
-      throw new RangeError("Passenger must start at the elevator's current floor");
-    }
-    if (this.passengers.size === this.capacity) return false;
-    const desired = passenger.targetFloor === this.currentFloor ? undefined
-      : passenger.targetFloor > this.currentFloor ? "up" : "down";
-    if (desired !== undefined && this.pickupDirection !== undefined &&
-      desired !== this.pickupDirection) return false;
-
-    this.requestStop(passenger.targetFloor);
-    const pickup: HallCall | undefined = desired === undefined ? undefined
-      : { floor: this.currentFloor, direction: desired };
-    if (this.pickupDirection === undefined && pickup !== undefined &&
-      this.requestIndex({ kind: "pickup", ...pickup }) !== -1) {
-      this.serve({ kind: "pickup", ...pickup });
+  enqueuePickup(passenger: Passenger): void {
+    const call = passengerPickup(passenger);
+    if (call === undefined) return;
+    const key = hallCallKey(call);
+    const waiting = this.pickups.get(key);
+    if (waiting === undefined) {
+      this.requestPickup(call);
+      this.pickups.set(key, [passenger]);
     } else {
-      this.requestStop(this.currentFloor);
+      waiting.push(passenger);
     }
-    this.passengers.set(passenger.id, passenger);
-    Elevator.boardedPassengers.add(passenger);
-    return true;
   }
 
-  private exit(passenger: Passenger): void {
-    this.passengers.delete(passenger.id);
-    Elevator.boardedPassengers.delete(passenger);
+  private unloadAtStop(): void {
+    this.passengers.forEach(passenger => {
+      if (passenger.targetFloor === this.currentFloor) this.passengers.delete(passenger.id);
+    });
   }
 
-  unloadAtStop(): void {
-    if (!this.isWaiting) return;
-    for (const passenger of this.passengers.values()) {
-      if (passenger.targetFloor === this.currentFloor) this.exit(passenger);
-    }
+  private boardAtStop(): PickupResult | undefined {
+    const direction = this.pickupDirection;
+    if (direction === undefined) return undefined;
+
+    const key = hallCallKey({ floor: this.currentFloor, direction });
+    const waiting = this.pickups.get(key);
+    if (waiting === undefined) return undefined;
+
+    const boardingCount = Math.min(waiting.length, this.capacity - this.passengers.size);
+    waiting.slice(0, boardingCount).forEach(passenger => {
+      if (this.passengers.has(passenger.id)) {
+        throw new Error("Passenger is already aboard this elevator");
+      }
+      this.requestStop(passenger.targetFloor);
+      this.passengers.set(passenger.id, passenger);
+    });
+    this.pickups.delete(key);
+    return { floor: this.currentFloor, pickupDirection: direction, leftBehind: waiting.slice(boardingCount) };
   }
 
   requestStop(floor: number): void {
@@ -102,12 +108,13 @@ export class Elevator {
     return this.schedule({ kind: "pickup", floor: call.floor, direction: call.direction });
   }
 
-  step(): StopService | undefined {
+  step(): StopService | PickupResult | undefined {
     if (this.isWaiting) {
       this.unloadAtStop();
+      const pickup = this.boardAtStop();
       this.isWaiting = false;
       this.pickupDirection = undefined;
-      return undefined;
+      return pickup;
     }
     const target = this.stopStrategy.choose(this.snapshot());
     if (target === undefined) return undefined;

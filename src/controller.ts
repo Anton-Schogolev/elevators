@@ -1,11 +1,11 @@
-import type { Elevator, ElevatorSnapshot } from "./elevator.ts";
+import type { Elevator, ElevatorSnapshot, PickupResult } from "./elevator.ts";
 import { directionAware, type AssignmentStrategy } from "./assignment-strategies.ts";
-import { hallCallKey, type HallCall } from "./hall-call.ts";
+import { hallCallKey, passengerPickup, type HallCall } from "./hall-call.ts";
 import type { Passenger } from "./passenger.ts";
 
 interface PickupQueue {
   readonly call: HallCall;
-  passengers: Passenger[];
+  waiting: Passenger[];
   elevator?: Elevator;
   retrying: boolean;
 }
@@ -19,11 +19,11 @@ export class ElevatorController {
   constructor(elevators: readonly Elevator[],
     assignmentStrategy: AssignmentStrategy = directionAware) {
     this.assignmentStrategy = assignmentStrategy;
-    for (const elevator of elevators) {
+    elevators.forEach(elevator => {
       const { id } = elevator.snapshot();
       if (this.elevators.has(id)) throw new RangeError(`Duplicate elevator ID: ${id}`);
       this.elevators.set(id, elevator);
-    }
+    });
   }
 
   snapshots(): readonly ElevatorSnapshot[] {
@@ -31,45 +31,48 @@ export class ElevatorController {
   }
 
   step(newPassengers: readonly Passenger[] = []): void {
-    for (const passenger of newPassengers) this.enqueue(passenger);
-    for (const elevator of this.elevators.values()) elevator.unloadAtStop();
+    newPassengers.forEach(passenger => this.enqueue(passenger));
 
-    for (const [key, pickup] of this.pickups) {
+    this.pickups.forEach(pickup => {
+      if (pickup.waiting.length === 0) return;
       const elevator = pickup.elevator ??= this.assignPickup(pickup);
-      if (elevator === undefined || !isServing(elevator.snapshot(), pickup.call)) continue;
+      if (elevator === undefined) return;
+      pickup.waiting.forEach(passenger => elevator.enqueuePickup(passenger));
+      pickup.waiting = [];
+    });
 
-      let boarded = 0;
-      while (boarded < pickup.passengers.length && elevator.board(pickup.passengers[boarded])) {
-        boarded++;
-      }
-      if (boarded === pickup.passengers.length) {
-        this.pickups.delete(key);
-      } else {
-        pickup.passengers = pickup.passengers.slice(boarded);
-        pickup.elevator = undefined;
-        pickup.retrying = true;
-      }
-    }
-
-    for (const elevator of this.elevators.values()) elevator.step();
+    this.elevators.forEach(elevator => {
+      const result = elevator.step();
+      if (result !== undefined && "leftBehind" in result) this.finishPickup(elevator, result);
+    });
   }
 
   private enqueue(passenger: Passenger): void {
-    if (passenger.startFloor === passenger.targetFloor ||
-      this.submittedPassengers.has(passenger)) return;
+    const call = passengerPickup(passenger);
+    if (call === undefined || this.submittedPassengers.has(passenger)) return;
 
-    const call: HallCall = {
-      floor: passenger.startFloor,
-      direction: passenger.targetFloor > passenger.startFloor ? "up" : "down",
-    };
     const key = hallCallKey(call);
     let pickup = this.pickups.get(key);
     if (pickup === undefined) {
-      pickup = { call, passengers: [], retrying: false };
+      pickup = { call, waiting: [], retrying: false };
       this.pickups.set(key, pickup);
     }
-    pickup.passengers.push(passenger);
+    pickup.waiting.push(passenger);
     this.submittedPassengers.add(passenger);
+  }
+
+  private finishPickup(elevator: Elevator, result: PickupResult): void {
+    const key = hallCallKey({ floor: result.floor, direction: result.pickupDirection });
+    const pickup = this.pickups.get(key);
+    if (pickup?.elevator !== elevator) return;
+
+    if (result.leftBehind.length === 0) {
+      this.pickups.delete(key);
+    } else {
+      pickup.waiting = [...result.leftBehind];
+      pickup.elevator = undefined;
+      pickup.retrying = true;
+    }
   }
 
   private assignPickup({ call, retrying }: PickupQueue): Elevator | undefined {
@@ -83,7 +86,6 @@ export class ElevatorController {
     const id = active?.id ?? this.assignmentStrategy.choose(candidates, call);
     const elevator = this.elevators.get(id);
     if (elevator === undefined) throw new RangeError(`Unknown elevator ID: ${id}`);
-    elevator.requestPickup(call);
     return elevator;
   }
 }

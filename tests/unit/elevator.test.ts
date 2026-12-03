@@ -4,23 +4,25 @@ import type { TravelDirection } from "../../src/hall-call.ts";
 import { Elevator } from "../../src/elevator.ts";
 import { firstRequestedFirst, nearestStopFirst } from "../../src/stop-strategies.ts";
 
-for (const { name, start, target, floors, direction, served } of [
+const movementCases = [
   { name: "an elevator moves one floor per step and serves floor 3 on arrival",
     start: 0, target: 3, floors: [1, 2, 3], direction: "up", served: [undefined, undefined, 3] },
   { name: "an elevator travels down from floor 4 to floor 1",
     start: 4, target: 1, floors: [3, 2, 1], direction: "down", served: [undefined, undefined, 1] },
-] as const) {
+] as const;
+
+movementCases.forEach(({ name, start, target, floors, direction, served }) => {
   test(name, () => {
     const elevator = new Elevator(0, start);
     elevator.requestStop(target);
-    for (let step = 0; step < floors.length; step++) {
+    floors.forEach((floor, step) => {
       assert.equal(elevator.step()?.floor, served[step]);
-      assert.equal(elevator.snapshot().currentFloor, floors[step]);
+      assert.equal(elevator.snapshot().currentFloor, floor);
       assert.equal(elevator.snapshot().direction, step === 2 ? "idle" : direction);
-    }
+    });
     assert.deepEqual(elevator.snapshot().pendingStops, []);
   });
-}
+});
 
 test("repeated button presses create only one pending stop", () => {
   const elevator = new Elevator(0, 0);
@@ -65,7 +67,8 @@ test("serving a current-floor stop through a custom strategy preserves the last 
   assert.deepEqual(elevator.snapshot().pendingStops, [4]);
 });
 
-for (const strategy of [firstRequestedFirst, nearestStopFirst]) {
+const stopStrategies = [firstRequestedFirst, nearestStopFirst];
+stopStrategies.forEach(strategy => {
   test(`an elevator waits one full step at each stop with ${strategy === firstRequestedFirst ? "FIFO" : "nearest-stop"} routing`, () => {
     const elevator = new Elevator(0, 0, 7, strategy);
     elevator.requestStop(1);
@@ -85,7 +88,7 @@ for (const strategy of [firstRequestedFirst, nearestStopFirst]) {
     elevator.step();
     assert.equal(elevator.snapshot().currentFloor, 2);
   });
-}
+});
 
 test("duplicate requests during a stop do not add another waiting step", () => {
   const elevator = new Elevator(0, 0);
@@ -103,11 +106,12 @@ test("duplicate requests during a stop do not add another waiting step", () => {
 test("an elevator travels down through ground level to a bunker", () => {
   const elevator = new Elevator(0, 1);
   elevator.requestStop(-2);
-  for (const floor of [0, -1, -2]) {
+  const floors = [0, -1, -2];
+  floors.forEach(floor => {
     assert.equal(elevator.step()?.floor, floor === -2 ? -2 : undefined);
     assert.equal(elevator.snapshot().currentFloor, floor);
     assert.equal(elevator.snapshot().direction, floor === -2 ? "idle" : "down");
-  }
+  });
   assert.equal(elevator.snapshot().isWaiting, true);
   assert.deepEqual(elevator.snapshot().pendingStops, []);
 });

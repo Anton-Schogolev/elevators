@@ -60,15 +60,16 @@ const cases: {
   },
 ];
 
-for (const { name, strategy, currentFloor, requests, expected } of cases) {
+cases.forEach(({ name, strategy, currentFloor, requests, expected }) => {
   test(name, () => {
     const snapshot = policySnapshot(0, currentFloor, requests);
     assert.deepEqual(strategy.choose(snapshot), expected);
   });
-}
+});
 
-for (const [name, strategy] of [["FIFO", firstRequestedFirst], ["nearest-stop", nearestStopFirst]] as const) {
+const idleCases = [["FIFO", firstRequestedFirst], ["nearest-stop", nearestStopFirst]] as const;
+idleCases.forEach(([name, strategy]) => {
   test(`${name} has no next request when idle`, () => {
     assert.equal(strategy.choose(policySnapshot(0, 0, [])), undefined);
   });
-}
+});

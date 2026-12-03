@@ -20,30 +20,27 @@ export const firstRequestedFirst: StopStrategy = {
 export const routeInsertion: StopStrategy = {
   choose: firstRequestedFirst.choose,
   insertionIndex(currentFloor, pending, request) {
-    let from = currentFloor;
-    for (const [index, stop] of pending.entries()) {
+    const segmentIndex = pending.findIndex((stop, index) => {
+      const from = index === 0 ? currentFloor : pending[index - 1].floor;
       const to = stop.floor;
       const direction = from < to ? "up" : "down";
       const onSegment = from !== to && request.floor >= Math.min(from, to) &&
         request.floor <= Math.max(from, to);
-      if (onSegment && (request.kind === "destination" || request.direction === direction)) {
-        return request.floor === to ? index + 1 : index;
-      }
-      from = to;
-    }
-    return pending.length;
+      return onSegment && (request.kind === "destination" || request.direction === direction);
+    });
+    if (segmentIndex === -1) return pending.length;
+    return request.floor === pending[segmentIndex].floor ? segmentIndex + 1 : segmentIndex;
   },
 };
 
 export const nearestStopFirst: StopStrategy = {
   choose(elevator) {
-    let nearest: StopRequest | undefined;
-    for (const request of elevator.pendingRequests) {
+    return elevator.pendingRequests.reduce<StopRequest | undefined>((nearest, request) => {
       if (nearest === undefined || floorDistance(request.floor, elevator.currentFloor) <
         floorDistance(nearest.floor, elevator.currentFloor)) {
-        nearest = request;
+        return request;
       }
-    }
-    return nearest;
+      return nearest;
+    }, undefined);
   },
 };

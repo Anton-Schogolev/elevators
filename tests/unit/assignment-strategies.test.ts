@@ -125,6 +125,6 @@ const cases: {
   },
 ];
 
-for (const { name, strategy, elevators, call, expected } of cases) {
+cases.forEach(({ name, strategy, elevators, call, expected }) => {
   test(name, () => assert.equal(strategy.choose(elevators, call), expected));
-}
+});

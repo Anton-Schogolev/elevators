@@ -15,8 +15,8 @@ test("passengers exit at their targets during waiting while their origins stay f
   const elevator = new Elevator(0, 0, 2);
   const first = new Passenger(0, 1);
   const second = new Passenger(0, 2);
-  elevator.board(first);
-  elevator.board(second);
+  elevator.enqueuePickup(first);
+  elevator.enqueuePickup(second);
   elevator.step(); // Boarding wait at floor 0; neither target is here.
   assert.equal(elevator.snapshot().passengerCount, 2);
   assert.equal(elevator.step()?.floor, 1);
@@ -25,12 +25,11 @@ test("passengers exit at their targets during waiting while their origins stay f
   assert.equal(elevator.snapshot().currentFloor, 1);
   assert.equal(elevator.snapshot().passengerCount, 1);
   const transfer = new Elevator(1, 1);
-  assert.throws(() => transfer.board(first), RangeError); // Its origin is still 0.
   const nextTrip = new Passenger(1, 3);
   assert.notEqual(nextTrip.id, first.id);
-  assert.equal(transfer.board(nextTrip), true);
-  const atOrigin = new Elevator(2, 0);
-  assert.equal(atOrigin.board(first), true); // Automatic exit released membership.
+  transfer.enqueuePickup(nextTrip);
+  transfer.step();
+  assert.equal(transfer.snapshot().passengerCount, 1);
   assert.equal(elevator.step()?.floor, 2);
   assert.equal(first.startFloor, 0);
   assert.equal(second.startFloor, 0);
@@ -39,61 +38,67 @@ test("passengers exit at their targets during waiting while their origins stay f
   assert.equal(elevator.snapshot().passengerCount, 0);
 });
 
-test("boarding requires the passenger's start floor", () => {
+test("an assigned passenger boards only after the elevator reaches their start floor", () => {
   const elevator = new Elevator(0, 0);
-  const elsewhere = new Passenger(1, 3);
-  const before = elevator.snapshot();
-  assert.throws(() => elevator.board(elsewhere), RangeError);
-  assert.deepEqual(elevator.snapshot(), before);
-  assert.equal(elsewhere.startFloor, 1);
+  elevator.enqueuePickup(new Passenger(1, 3));
+  assert.equal(elevator.snapshot().passengerCount, 0);
+  assert.equal(elevator.step()?.floor, 1);
+  assert.equal(elevator.snapshot().passengerCount, 0);
+  elevator.step();
+  assert.equal(elevator.snapshot().passengerCount, 1);
+  assert.deepEqual(elevator.snapshot().pendingStops, [3]);
 });
 
-test("automatic exit releases exclusive boarding for another car at the same origin", () => {
+test("boarding and unloading affect only the elevator handling the passenger", () => {
   const first = new Elevator(0, 0);
   const second = new Elevator(1, 0);
   const passenger = new Passenger(0, 2);
-  assert.equal(first.board(passenger), true);
-  const aboard = first.snapshot();
-  assert.equal(first.board(passenger), false);
-  assert.deepEqual(first.snapshot(), aboard);
-  const before = second.snapshot();
-  assert.equal(second.board(passenger), false);
-  assert.deepEqual(second.snapshot(), before);
+  first.enqueuePickup(passenger);
+  second.enqueuePickup(passenger);
+  second.step();
   first.step(); // Boarding wait.
   first.step();
   first.step(); // Arrive at floor 2.
   first.step(); // Automatic exit.
-  assert.equal(passenger.startFloor, 0);
-  assert.equal(passenger.targetFloor, 2);
-  assert.equal(second.board(passenger), true);
   assert.equal(first.snapshot().passengerCount, 0);
   assert.equal(second.snapshot().passengerCount, 1);
+});
+
+test("an elevator returns passengers left behind when it reaches capacity", () => {
+  const elevator = new Elevator(0, 0, 1);
+  const first = new Passenger(0, 3);
+  const second = new Passenger(0, 4);
+  elevator.enqueuePickup(first);
+  elevator.enqueuePickup(second);
+
+  const result = elevator.step();
+  assert.ok(result && "leftBehind" in result);
+  assert.deepEqual(result.leftBehind, [second]);
+  assert.equal(elevator.snapshot().passengerCount, 1);
+  assert.deepEqual(elevator.snapshot().pendingStops, [3]);
 });
 
 test("all passengers sharing a destination exit during one waiting step", () => {
   const elevator = new Elevator(0, 0);
   const passengers = Array.from({ length: 7 }, () => new Passenger(0, -1));
-  for (const passenger of passengers) elevator.board(passenger);
+  passengers.forEach(passenger => elevator.enqueuePickup(passenger));
   elevator.step(); // Boarding wait.
   elevator.step(); // Arrive at the basement.
   assert.equal(elevator.snapshot().passengerCount, 7);
   elevator.step(); // Everyone exits, with no movement.
   assert.equal(elevator.snapshot().currentFloor, -1);
   assert.equal(elevator.snapshot().passengerCount, 0);
-  const atOrigin = new Elevator(1, 0);
-  for (const passenger of passengers) {
+  passengers.forEach(passenger => {
     assert.equal(passenger.startFloor, 0);
     assert.equal(passenger.targetFloor, -1);
-    assert.equal(atOrigin.board(passenger), true); // Every membership was released.
-  }
-  assert.equal(atOrigin.snapshot().passengerCount, 7);
+  });
 });
 
-test("a passenger already at their target exits on the boarding wait", () => {
+test("a passenger already at their target needs no pickup", () => {
   const elevator = new Elevator(0, 0);
   const passenger = new Passenger(0, 0);
-  assert.equal(elevator.board(passenger), true);
-  elevator.step();
+  elevator.enqueuePickup(passenger);
+  assert.equal(elevator.step(), undefined);
   assert.equal(elevator.snapshot().passengerCount, 0);
   assert.equal(elevator.snapshot().currentFloor, 0);
   assert.equal(passenger.startFloor, 0);
@@ -102,7 +107,7 @@ test("a passenger already at their target exits on the boarding wait", () => {
 test("passenger trip endpoints stay fixed while the elevator moves and exits them", () => {
   const elevator = new Elevator(0, 0);
   const passenger = new Passenger(0, 2);
-  assert.equal(elevator.board(passenger), true);
+  elevator.enqueuePickup(passenger);
   elevator.step(); // Boarding wait.
   elevator.step();
   assert.equal(elevator.snapshot().currentFloor, 1);

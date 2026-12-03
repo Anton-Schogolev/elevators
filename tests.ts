@@ -142,11 +142,12 @@ test("direction-aware assignment can schedule a pickup along a full elevator's r
   const directional = new ElevatorController([directionalFull, directionalSpare], directionAware);
   const idleFirst = new ElevatorController([idleFirstFull, idleFirstSpare], nearestIdleFirst);
 
-  for (const building of [directional, idleFirst]) {
+  const buildings = [directional, idleFirst];
+  buildings.forEach(building => {
     building.step([new Passenger(0, 6)]);
     building.step();
     building.step([new Passenger(3, 5)]);
-  }
+  });
   assert.equal(directionalFull.snapshot().currentFloor, 2);
   assert.equal(directionalSpare.snapshot().currentFloor, 2);
   assert.equal(idleFirstFull.snapshot().currentFloor, 2);
@@ -168,9 +169,10 @@ test("the elevator's stop strategy controls the order of assigned passenger pick
   const fifo = new ElevatorController([fifoElevator]);
   const nearest = new ElevatorController([nearestElevator]);
 
-  for (const building of [fifo, nearest]) {
+  const buildings = [fifo, nearest];
+  buildings.forEach(building => {
     building.step([new Passenger(4, 5), new Passenger(1, -1)]);
-  }
+  });
   assert.deepEqual(fifoElevator.snapshot().pendingStops, [4, 1]);
   assert.equal(fifoElevator.snapshot().isWaiting, false);
   assert.deepEqual(nearestElevator.snapshot().pendingStops, [4]);
