@@ -7,14 +7,14 @@ interface PickupQueue {
   readonly call: HallCall;
   waiting: Passenger[];
   elevator?: Elevator;
-  retrying: boolean;
+  departingElevator?: Elevator;
 }
 
 export class ElevatorController {
   private readonly elevators = new Map<number, Elevator>();
   private readonly assignmentStrategy: AssignmentStrategy;
   private readonly pickups = new Map<string, PickupQueue>();
-  private readonly submittedPassengers = new WeakSet<Passenger>();
+  private readonly submittedPassengerIds = new Set<string>();
 
   constructor(elevators: readonly Elevator[],
     assignmentStrategy: AssignmentStrategy = directionAware) {
@@ -35,8 +35,14 @@ export class ElevatorController {
 
     this.pickups.forEach(pickup => {
       if (pickup.waiting.length === 0) return;
-      const elevator = pickup.elevator ??= this.assignPickup(pickup);
-      if (elevator === undefined) return;
+
+      const departingElevatorFloor = pickup.departingElevator?.snapshot().currentFloor;
+      if (departingElevatorFloor === pickup.call.floor) return;
+      pickup.departingElevator = undefined;
+
+      pickup.elevator ??= this.assignPickup(pickup.call);
+      const elevator = pickup.elevator;
+      if (!elevator) return;
       pickup.waiting.forEach(passenger => elevator.enqueuePickup(passenger));
       pickup.waiting = [];
     });
@@ -49,16 +55,19 @@ export class ElevatorController {
 
   private enqueue(passenger: Passenger): void {
     const call = passengerPickup(passenger);
-    if (call === undefined || this.submittedPassengers.has(passenger)) return;
+    if (call === undefined) return;
+    if (this.submittedPassengerIds.has(passenger.id)) {
+      throw new Error(`Evil twin detected for passenger ${passenger.id}`);
+    }
 
     const key = hallCallKey(call);
     let pickup = this.pickups.get(key);
     if (pickup === undefined) {
-      pickup = { call, waiting: [], retrying: false };
+      pickup = { call, waiting: [] };
       this.pickups.set(key, pickup);
     }
     pickup.waiting.push(passenger);
-    this.submittedPassengers.add(passenger);
+    this.submittedPassengerIds.add(passenger.id);
   }
 
   private finishPickup(elevator: Elevator, result: PickupResult): void {
@@ -71,19 +80,16 @@ export class ElevatorController {
     } else {
       pickup.waiting = [...result.leftBehind];
       pickup.elevator = undefined;
-      pickup.retrying = true;
+      pickup.departingElevator = elevator;
     }
   }
 
-  private assignPickup({ call, retrying }: PickupQueue): Elevator | undefined {
+  private assignPickup(call: HallCall): Elevator | undefined {
     const snapshots = this.snapshots();
-    const candidates = retrying
-      ? snapshots.filter(elevator => elevator.passengerCount < elevator.capacity)
-      : snapshots;
-    if (candidates.length === 0) return undefined;
+    if (snapshots.length === 0) throw new Error("no elevators registered");
 
-    const active = candidates.find(elevator => isServing(elevator, call));
-    const id = active?.id ?? this.assignmentStrategy.choose(candidates, call);
+    const active = snapshots.find(elevator => isServing(elevator, call));
+    const id = active?.id ?? this.assignmentStrategy.choose(snapshots, call);
     const elevator = this.elevators.get(id);
     if (elevator === undefined) throw new RangeError(`Unknown elevator ID: ${id}`);
     return elevator;

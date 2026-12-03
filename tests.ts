@@ -156,6 +156,9 @@ test("direction-aware assignment can schedule a pickup along a full elevator's r
 
   directional.step(); // The full car reaches floor 3.
   directional.step(); // The passenger cannot board.
+  directional.step(); // The full car leaves floor 3.
+  assert.equal(directionalFull.snapshot().currentFloor, 4);
+  assert.equal(directionalSpare.snapshot().currentFloor, 2);
   directional.step(); // The other car is dispatched and reaches floor 3.
   directional.step();
   assert.equal(directionalFull.snapshot().passengerCount, 1);
@@ -212,15 +215,26 @@ test("opposite-direction passengers on the same floor board at separate pickups"
 
 test("a passenger left behind by a full car is picked up without resubmitting", () => {
   const elevator = new Elevator(42, 0, 1);
-  const building = new ElevatorController([elevator]);
+  const assignments: { floor: number; passengerCount: number }[] = [];
+  const building = new ElevatorController([elevator], {
+    choose: ([car]) => {
+      assignments.push({ floor: car.currentFloor, passengerCount: car.passengerCount });
+      return car.id;
+    },
+  });
 
   building.step([new Passenger(0, 1), new Passenger(0, 2)]);
   building.step();
   assert.equal(elevator.snapshot().currentFloor, 1);
   assert.deepEqual(elevator.snapshot().pendingStops, []);
+  assert.deepEqual(assignments, [{ floor: 0, passengerCount: 0 }]);
 
   building.step();
   assert.equal(elevator.snapshot().passengerCount, 0);
+  assert.deepEqual(assignments, [
+    { floor: 0, passengerCount: 0 },
+    { floor: 1, passengerCount: 1 },
+  ]);
   building.step();
   assert.equal(elevator.snapshot().currentFloor, 0);
   assert.equal(elevator.snapshot().pickupDirection, "up");
@@ -243,16 +257,12 @@ test("passengers exiting at a pickup free seats before boarding", () => {
   assert.deepEqual(elevator.snapshot().pendingStops, [2]);
 });
 
-test("an empty trip and a repeated passenger submission do not create extra rides", () => {
+test("a same-floor trip does not create a pickup", () => {
   const elevator = new Elevator(42, 0);
   const building = new ElevatorController([elevator]);
-  const passenger = new Passenger(0, 1);
 
-  building.step([new Passenger(8, 8), passenger, passenger]);
-  assert.equal(elevator.snapshot().passengerCount, 1);
-  building.step();
-  building.step([passenger]);
-  assert.equal(elevator.snapshot().currentFloor, 1);
+  building.step([new Passenger(8, 8)]);
+  assert.equal(elevator.snapshot().currentFloor, 0);
   assert.equal(elevator.snapshot().passengerCount, 0);
   assert.deepEqual(elevator.snapshot().pendingStops, []);
 });
