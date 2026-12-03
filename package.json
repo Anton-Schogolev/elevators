@@ -1,0 +1,19 @@
+{
+  "name": "elevators",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test --test-isolation=none tests.ts tests/unit/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "test:main": "node --test --test-isolation=none tests.ts",
+    "test:unit": "node --test --test-isolation=none tests/unit/*.test.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.9",
+    "typescript": "^5.9.3"
+  }
+}
