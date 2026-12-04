@@ -49,7 +49,7 @@ export class ElevatorController {
 
     this.elevators.forEach(elevator => {
       const result = elevator.step();
-      if (result !== undefined && "leftBehind" in result) this.finishPickup(elevator, result);
+      if (result) this.finishPickup(elevator, result);
     });
   }
 

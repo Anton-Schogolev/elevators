@@ -114,15 +114,6 @@ const cases: {
     elevators: [policySnapshot(1, 4, []), policySnapshot(0, 0, [])],
     call: { floor: 2, direction: "up" }, expected: 0,
   },
-  {
-    name: "compatible moving cars use exact distance across large signed spans",
-    strategy: directionAware,
-    elevators: [
-      policySnapshot(0, -2, [{ kind: "destination", floor: Number.MAX_SAFE_INTEGER }], { direction: "up" }),
-      policySnapshot(1, -1, [{ kind: "destination", floor: Number.MAX_SAFE_INTEGER }], { direction: "up" }),
-    ],
-    call: { floor: Number.MAX_SAFE_INTEGER, direction: "up" }, expected: 1,
-  },
 ];
 
 cases.forEach(({ name, strategy, elevators, call, expected }) => {

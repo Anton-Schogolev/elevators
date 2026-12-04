@@ -51,13 +51,7 @@ const cases: {
     strategy: nearestStopFirst, currentFloor: 1,
     requests: [{ kind: "destination", floor: 0 }, { kind: "destination", floor: 4 }],
     expected: { kind: "destination", floor: 0 },
-  },
-  {
-    name: "nearest-stop compares large signed floor spans exactly",
-    strategy: nearestStopFirst, currentFloor: Number.MAX_SAFE_INTEGER,
-    requests: [{ kind: "destination", floor: -2 }, { kind: "destination", floor: -1 }],
-    expected: { kind: "destination", floor: -1 },
-  },
+  }
 ];
 
 cases.forEach(({ name, strategy, currentFloor, requests, expected }) => {

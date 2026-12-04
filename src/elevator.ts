@@ -4,12 +4,8 @@ import type { Passenger } from "./passenger.ts";
 
 export type Direction = TravelDirection | "idle";
 
-export interface StopService {
+export interface PickupResult {
   readonly floor: number;
-  readonly pickupDirection: TravelDirection | undefined;
-}
-
-export interface PickupResult extends StopService {
   readonly pickupDirection: TravelDirection;
   readonly leftBehind: readonly Passenger[];
 }
@@ -104,11 +100,11 @@ export class Elevator {
     this.schedule({ kind: "destination", floor });
   }
 
-  requestPickup(call: HallCall): StopService | undefined {
-    return this.schedule({ kind: "pickup", floor: call.floor, direction: call.direction });
+  requestPickup(call: HallCall): void {
+    this.schedule({ kind: "pickup", floor: call.floor, direction: call.direction });
   }
 
-  step(): StopService | PickupResult | undefined {
+  step(): PickupResult | undefined {
     if (this.isWaiting) {
       this.unloadAtStop();
       const pickup = this.boardAtStop();
@@ -123,21 +119,21 @@ export class Elevator {
       this.direction = target.floor > this.currentFloor ? "up" : "down";
       this.currentFloor += Math.sign(target.floor - this.currentFloor);
     }
-    if (this.currentFloor === target.floor) return this.serve(target);
+    if (this.currentFloor === target.floor) this.serve(target);
     return undefined;
   }
 
-  private schedule(request: StopRequest): StopService | undefined {
+  private schedule(request: StopRequest): void {
     const index = this.stopStrategy.insertionIndex?.(this.currentFloor, this.requests, request);
     if (request.floor === this.currentFloor && (request.kind === "destination" ||
       this.pickupDirection === request.direction ||
       (this.pickupDirection === undefined && (index === undefined || index === 0)))) {
-      return this.serve(request);
+      this.serve(request);
+      return;
     }
     if (this.requestIndex(request) === -1) {
       this.requests.splice(index ?? this.requests.length, 0, request);
     }
-    return undefined;
   }
 
   private requestIndex(request: StopRequest): number {
@@ -150,7 +146,7 @@ export class Elevator {
     if (index !== -1) this.requests.splice(index, 1);
   }
 
-  private serve(request: StopRequest): StopService {
+  private serve(request: StopRequest): void {
     this.removeRequest(request);
     if (request.kind === "pickup") {
       this.removeRequest({ kind: "destination", floor: request.floor });
@@ -160,10 +156,6 @@ export class Elevator {
     }
     this.isWaiting = true;
     if (this.requests.length === 0) this.direction = "idle";
-    return {
-      floor: request.floor,
-      pickupDirection: request.kind === "pickup" ? request.direction : undefined,
-    };
   }
 }
 

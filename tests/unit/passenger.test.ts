@@ -19,7 +19,8 @@ test("passengers exit at their targets during waiting while their origins stay f
   elevator.enqueuePickup(second);
   elevator.step(); // Boarding wait at floor 0; neither target is here.
   assert.equal(elevator.snapshot().passengerCount, 2);
-  assert.equal(elevator.step()?.floor, 1);
+  elevator.step();
+  assert.equal(elevator.snapshot().currentFloor, 1);
   assert.equal(elevator.snapshot().passengerCount, 2);
   elevator.step(); // Exit at floor 1, without moving.
   assert.equal(elevator.snapshot().currentFloor, 1);
@@ -30,7 +31,8 @@ test("passengers exit at their targets during waiting while their origins stay f
   transfer.enqueuePickup(nextTrip);
   transfer.step();
   assert.equal(transfer.snapshot().passengerCount, 1);
-  assert.equal(elevator.step()?.floor, 2);
+  elevator.step();
+  assert.equal(elevator.snapshot().currentFloor, 2);
   assert.equal(first.startFloor, 0);
   assert.equal(second.startFloor, 0);
   elevator.step(); // Exit at floor 2.
@@ -42,7 +44,8 @@ test("an assigned passenger boards only after the elevator reaches their start f
   const elevator = new Elevator(0, 0);
   elevator.enqueuePickup(new Passenger(1, 3));
   assert.equal(elevator.snapshot().passengerCount, 0);
-  assert.equal(elevator.step()?.floor, 1);
+  elevator.step();
+  assert.equal(elevator.snapshot().currentFloor, 1);
   assert.equal(elevator.snapshot().passengerCount, 0);
   elevator.step();
   assert.equal(elevator.snapshot().passengerCount, 1);
@@ -72,7 +75,7 @@ test("an elevator returns passengers left behind when it reaches capacity", () =
   elevator.enqueuePickup(second);
 
   const result = elevator.step();
-  assert.ok(result && "leftBehind" in result);
+  assert.ok(result);
   assert.deepEqual(result.leftBehind, [second]);
   assert.equal(elevator.snapshot().passengerCount, 1);
   assert.deepEqual(elevator.snapshot().pendingStops, [3]);
