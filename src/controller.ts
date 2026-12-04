@@ -11,10 +11,10 @@ interface PickupQueue {
 }
 
 export class ElevatorController {
-  private readonly elevators = new Map<number, Elevator>();
-  private readonly assignmentStrategy: AssignmentStrategy;
-  private readonly pickups = new Map<string, PickupQueue>();
-  private readonly submittedPassengerIds = new Set<string>();
+  protected readonly elevators = new Map<number, Elevator>();
+  protected readonly assignmentStrategy: AssignmentStrategy;
+  protected readonly pickups = new Map<string, PickupQueue>();
+  protected readonly submittedPassengerIds = new Set<string>();
 
   constructor(elevators: readonly Elevator[],
     assignmentStrategy: AssignmentStrategy = directionAware) {
@@ -53,7 +53,7 @@ export class ElevatorController {
     });
   }
 
-  private enqueue(passenger: Passenger): void {
+  protected enqueue(passenger: Passenger): void {
     const call = passengerPickup(passenger);
     if (call === undefined) return;
     if (this.submittedPassengerIds.has(passenger.id)) {
@@ -70,7 +70,7 @@ export class ElevatorController {
     this.submittedPassengerIds.add(passenger.id);
   }
 
-  private finishPickup(elevator: Elevator, result: PickupResult): void {
+  protected finishPickup(elevator: Elevator, result: PickupResult): void {
     const key = hallCallKey({ floor: result.floor, direction: result.pickupDirection });
     const pickup = this.pickups.get(key);
     if (pickup?.elevator !== elevator) return;
@@ -84,7 +84,7 @@ export class ElevatorController {
     }
   }
 
-  private assignPickup(call: HallCall): Elevator | undefined {
+  protected assignPickup(call: HallCall): Elevator | undefined {
     const snapshots = this.snapshots();
     if (snapshots.length === 0) throw new Error("no elevators registered");
 

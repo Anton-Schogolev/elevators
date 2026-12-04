@@ -49,7 +49,7 @@ test("an assigned passenger boards only after the elevator reaches their start f
   assert.equal(elevator.snapshot().passengerCount, 0);
   elevator.step();
   assert.equal(elevator.snapshot().passengerCount, 1);
-  assert.deepEqual(elevator.snapshot().pendingStops, [3]);
+  assert.deepEqual(elevator.snapshot().pendingRequests.map(request => request.floor), [3]);
 });
 
 test("boarding and unloading affect only the elevator handling the passenger", () => {
@@ -78,7 +78,7 @@ test("an elevator returns passengers left behind when it reaches capacity", () =
   assert.ok(result);
   assert.deepEqual(result.leftBehind, [second]);
   assert.equal(elevator.snapshot().passengerCount, 1);
-  assert.deepEqual(elevator.snapshot().pendingStops, [3]);
+  assert.deepEqual(elevator.snapshot().pendingRequests.map(request => request.floor), [3]);
 });
 
 test("all passengers sharing a destination exit during one waiting step", () => {

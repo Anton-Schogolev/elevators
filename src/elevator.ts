@@ -1,5 +1,5 @@
 import { routeInsertion, type StopRequest, type StopStrategy } from "./stop-strategies.ts";
-import { hallCallKey, passengerPickup, type HallCall, type TravelDirection } from "./hall-call.ts";
+import { hallCallKey, passengerPickup, type TravelDirection } from "./hall-call.ts";
 import type { Passenger } from "./passenger.ts";
 
 export type Direction = TravelDirection | "idle";
@@ -18,21 +18,20 @@ export interface ElevatorSnapshot {
   readonly direction: Direction;
   readonly isWaiting: boolean;
   readonly pickupDirection: TravelDirection | undefined;
-  readonly pendingStops: readonly number[];
   readonly pendingRequests: readonly StopRequest[];
 }
 
 export class Elevator {
-  private readonly id: number;
-  private readonly capacity: number;
-  private readonly passengers = new Map<string, Passenger>();
-  private readonly pickups = new Map<string, Passenger[]>();
-  private readonly stopStrategy: StopStrategy;
-  private currentFloor: number;
-  private direction: Direction = "idle";
-  private isWaiting = false;
-  private pickupDirection: TravelDirection | undefined;
-  private readonly requests: StopRequest[] = [];
+  protected readonly id: number;
+  protected readonly capacity: number;
+  protected readonly passengers = new Map<string, Passenger>();
+  protected readonly pickups = new Map<string, Passenger[]>();
+  protected readonly stopStrategy: StopStrategy;
+  protected currentFloor: number;
+  protected direction: Direction = "idle";
+  protected isWaiting = false;
+  protected pickupDirection: TravelDirection | undefined;
+  protected readonly requests: StopRequest[] = [];
 
   constructor(id: number, startingFloor: number, capacity = 7,
     stopStrategy: StopStrategy = routeInsertion) {
@@ -43,7 +42,6 @@ export class Elevator {
   }
 
   snapshot(): ElevatorSnapshot {
-    const pendingRequests = this.requests.map(request => ({ ...request }));
     return {
       id: this.id,
       capacity: this.capacity,
@@ -52,8 +50,7 @@ export class Elevator {
       direction: this.direction,
       isWaiting: this.isWaiting,
       pickupDirection: this.pickupDirection,
-      pendingStops: [...new Set(pendingRequests.map(request => request.floor))],
-      pendingRequests,
+      pendingRequests: this.requests.map(request => ({ ...request })),
     };
   }
 
@@ -63,20 +60,20 @@ export class Elevator {
     const key = hallCallKey(call);
     const waiting = this.pickups.get(key);
     if (waiting === undefined) {
-      this.requestPickup(call);
+      this.schedule({ ...call, kind: "pickup" });
       this.pickups.set(key, [passenger]);
     } else {
       waiting.push(passenger);
     }
   }
 
-  private unloadAtStop(): void {
+  protected unloadAtStop(): void {
     this.passengers.forEach(passenger => {
       if (passenger.targetFloor === this.currentFloor) this.passengers.delete(passenger.id);
     });
   }
 
-  private boardAtStop(): PickupResult | undefined {
+  protected boardAtStop(): PickupResult | undefined {
     const direction = this.pickupDirection;
     if (direction === undefined) return undefined;
 
@@ -89,19 +86,11 @@ export class Elevator {
       if (this.passengers.has(passenger.id)) {
         throw new Error("Passenger is already aboard this elevator");
       }
-      this.requestStop(passenger.targetFloor);
+      this.schedule({ kind: "destination", floor: passenger.targetFloor }, direction);
       this.passengers.set(passenger.id, passenger);
     });
     this.pickups.delete(key);
     return { floor: this.currentFloor, pickupDirection: direction, leftBehind: waiting.slice(boardingCount) };
-  }
-
-  requestStop(floor: number): void {
-    this.schedule({ kind: "destination", floor });
-  }
-
-  requestPickup(call: HallCall): void {
-    this.schedule({ kind: "pickup", floor: call.floor, direction: call.direction });
   }
 
   step(): PickupResult | undefined {
@@ -123,8 +112,8 @@ export class Elevator {
     return undefined;
   }
 
-  private schedule(request: StopRequest): void {
-    const index = this.stopStrategy.insertionIndex?.(this.currentFloor, this.requests, request);
+  protected schedule(request: StopRequest, boardingDirection?: TravelDirection): void {
+    const index = this.stopStrategy.insertionIndex?.(this.currentFloor, this.requests, request, boardingDirection);
     if (request.floor === this.currentFloor && (request.kind === "destination" ||
       this.pickupDirection === request.direction ||
       (this.pickupDirection === undefined && (index === undefined || index === 0)))) {
@@ -136,17 +125,17 @@ export class Elevator {
     }
   }
 
-  private requestIndex(request: StopRequest): number {
+  protected requestIndex(request: StopRequest): number {
     const key = requestKey(request);
     return this.requests.findIndex(pending => requestKey(pending) === key);
   }
 
-  private removeRequest(request: StopRequest): void {
+  protected removeRequest(request: StopRequest): void {
     const index = this.requestIndex(request);
     if (index !== -1) this.requests.splice(index, 1);
   }
 
-  private serve(request: StopRequest): void {
+  protected serve(request: StopRequest): void {
     this.removeRequest(request);
     if (request.kind === "pickup") {
       this.removeRequest({ kind: "destination", floor: request.floor });

@@ -23,6 +23,5 @@ export function policySnapshot(
     isWaiting: options.isWaiting ?? false,
     pickupDirection: options.pickupDirection,
     pendingRequests: pendingRequests.map(request => ({ ...request })),
-    pendingStops: [...new Set(pendingRequests.map(request => request.floor))],
   };
 }

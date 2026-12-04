@@ -10,7 +10,8 @@ export interface StopStrategy {
   // Return a pending request, or undefined only when there is no work.
   choose(elevator: ElevatorSnapshot): StopRequest | undefined;
   // Return an insertion index. Strategies without this method append new requests.
-  insertionIndex?(currentFloor: number, pending: readonly StopRequest[], request: StopRequest): number;
+  insertionIndex?(currentFloor: number, pending: readonly StopRequest[], request: StopRequest,
+    boardingDirection?: TravelDirection): number;
 }
 
 export const firstRequestedFirst: StopStrategy = {
@@ -19,7 +20,7 @@ export const firstRequestedFirst: StopStrategy = {
 
 export const routeInsertion: StopStrategy = {
   choose: firstRequestedFirst.choose,
-  insertionIndex(currentFloor, pending, request) {
+  insertionIndex(currentFloor, pending, request, boardingDirection) {
     const segmentIndex = pending.findIndex((stop, index) => {
       const from = index === 0 ? currentFloor : pending[index - 1].floor;
       const to = stop.floor;
@@ -28,8 +29,15 @@ export const routeInsertion: StopStrategy = {
         request.floor <= Math.max(from, to);
       return onSegment && (request.kind === "destination" || request.direction === direction);
     });
-    if (segmentIndex === -1) return pending.length;
-    return request.floor === pending[segmentIndex].floor ? segmentIndex + 1 : segmentIndex;
+    let insertionIndex = pending.length;
+    if (segmentIndex !== -1) {
+      insertionIndex = request.floor === pending[segmentIndex].floor ? segmentIndex + 1 : segmentIndex;
+    }
+    if (request.kind !== "destination" || boardingDirection === undefined) return insertionIndex;
+
+    const oppositePickupIndex = pending.findIndex(stop =>
+      stop.kind === "pickup" && stop.floor === currentFloor && stop.direction !== boardingDirection);
+    return oppositePickupIndex === -1 ? insertionIndex : Math.min(insertionIndex, oppositePickupIndex);
   },
 };
 

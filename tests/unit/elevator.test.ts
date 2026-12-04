@@ -2,7 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { TravelDirection } from "../../src/hall-call.ts";
 import { Elevator } from "../../src/elevator.ts";
-import { firstRequestedFirst, nearestStopFirst } from "../../src/stop-strategies.ts";
+import { Passenger } from "../../src/passenger.ts";
+import { firstRequestedFirst, nearestStopFirst, type StopRequest } from "../../src/stop-strategies.ts";
+
+class TestElevator extends Elevator {
+  public override schedule(request: StopRequest, boardingDirection?: TravelDirection): void {
+    super.schedule(request, boardingDirection);
+  }
+}
 
 const movementCases = [
   { name: "an elevator moves one floor per step and serves floor 3 on arrival",
@@ -13,8 +20,8 @@ const movementCases = [
 
 movementCases.forEach(({ name, start, target, floors, direction }) => {
   test(name, () => {
-    const elevator = new Elevator(0, start);
-    elevator.requestStop(target);
+    const elevator = new TestElevator(0, start);
+    elevator.schedule({ kind: "destination", floor: target });
     floors.forEach(floor => {
       elevator.step();
       const state = elevator.snapshot();
@@ -22,15 +29,15 @@ movementCases.forEach(({ name, start, target, floors, direction }) => {
       assert.equal(state.isWaiting, floor === target);
       assert.equal(state.direction, floor === target ? "idle" : direction);
     });
-    assert.deepEqual(elevator.snapshot().pendingStops, []);
+    assert.deepEqual(elevator.snapshot().pendingRequests, []);
   });
 });
 
 test("repeated button presses create only one pending stop", () => {
-  const elevator = new Elevator(0, 0);
-  elevator.requestStop(3);
-  elevator.requestStop(3);
-  assert.deepEqual(elevator.snapshot().pendingStops, [3]);
+  const elevator = new TestElevator(0, 0);
+  elevator.schedule({ kind: "destination", floor: 3 });
+  elevator.schedule({ kind: "destination", floor: 3 });
+  assert.deepEqual(elevator.snapshot().pendingRequests.map(request => request.floor), [3]);
   elevator.step();
   elevator.step();
   elevator.step();
@@ -38,15 +45,15 @@ test("repeated button presses create only one pending stop", () => {
   assert.equal(elevator.snapshot().isWaiting, true);
   elevator.step();
   assert.equal(elevator.snapshot().isWaiting, false);
-  assert.deepEqual(elevator.snapshot().pendingStops, []);
+  assert.deepEqual(elevator.snapshot().pendingRequests, []);
 });
 
 test("a current-floor request clears its pending stop, preserves the route, and starts waiting", () => {
-  const elevator = new Elevator(0, 0, 7, firstRequestedFirst);
-  elevator.requestStop(4);
-  elevator.requestStop(1);
+  const elevator = new TestElevator(0, 0, 7, firstRequestedFirst);
+  elevator.schedule({ kind: "destination", floor: 4 });
+  elevator.schedule({ kind: "destination", floor: 1 });
   elevator.step();
-  elevator.requestStop(1);
+  elevator.schedule({ kind: "destination", floor: 1 });
   const snapshot = elevator.snapshot();
   assert.equal(snapshot.currentFloor, 1);
   assert.equal(snapshot.direction, "up");
@@ -59,26 +66,26 @@ test("a current-floor request clears its pending stop, preserves the route, and 
 });
 
 test("serving a current-floor stop through a custom strategy preserves the last movement direction", () => {
-  const elevator = new Elevator(0, 0, 7, {
+  const elevator = new TestElevator(0, 0, 7, {
     choose: state => state.pendingRequests.find(request => request.floor === state.currentFloor)
       ?? state.pendingRequests[0],
   });
-  elevator.requestStop(4);
-  elevator.requestStop(1);
+  elevator.schedule({ kind: "destination", floor: 4 });
+  elevator.schedule({ kind: "destination", floor: 1 });
   elevator.step();
   elevator.step();
   assert.equal(elevator.snapshot().currentFloor, 1);
   assert.equal(elevator.snapshot().isWaiting, true);
   assert.equal(elevator.snapshot().direction, "up");
-  assert.deepEqual(elevator.snapshot().pendingStops, [4]);
+  assert.deepEqual(elevator.snapshot().pendingRequests.map(request => request.floor), [4]);
 });
 
 const stopStrategies = [firstRequestedFirst, nearestStopFirst];
 stopStrategies.forEach(strategy => {
   test(`an elevator waits one full step at each stop with ${strategy === firstRequestedFirst ? "FIFO" : "nearest-stop"} routing`, () => {
-    const elevator = new Elevator(0, 0, 7, strategy);
-    elevator.requestStop(1);
-    elevator.requestStop(3);
+    const elevator = new TestElevator(0, 0, 7, strategy);
+    elevator.schedule({ kind: "destination", floor: 1 });
+    elevator.schedule({ kind: "destination", floor: 3 });
     elevator.step();
     assert.equal(elevator.snapshot().currentFloor, 1);
     assert.equal(elevator.snapshot().isWaiting, true);
@@ -90,7 +97,7 @@ stopStrategies.forEach(strategy => {
     elevator.step();
     assert.equal(elevator.snapshot().currentFloor, 3);
     assert.equal(elevator.snapshot().isWaiting, true);
-    elevator.requestStop(0);
+    elevator.schedule({ kind: "destination", floor: 0 });
     elevator.step();
     assert.equal(elevator.snapshot().currentFloor, 3);
     elevator.step();
@@ -99,12 +106,12 @@ stopStrategies.forEach(strategy => {
 });
 
 test("duplicate requests during a stop do not add another waiting step", () => {
-  const elevator = new Elevator(0, 0);
-  elevator.requestStop(1);
+  const elevator = new TestElevator(0, 0);
+  elevator.schedule({ kind: "destination", floor: 1 });
   elevator.step();
-  elevator.requestStop(1);
-  elevator.requestStop(1);
-  elevator.requestStop(3);
+  elevator.schedule({ kind: "destination", floor: 1 });
+  elevator.schedule({ kind: "destination", floor: 1 });
+  elevator.schedule({ kind: "destination", floor: 3 });
   elevator.step();
   assert.equal(elevator.snapshot().currentFloor, 1);
   elevator.step();
@@ -112,8 +119,8 @@ test("duplicate requests during a stop do not add another waiting step", () => {
 });
 
 test("an elevator travels down through ground level to a bunker", () => {
-  const elevator = new Elevator(0, 1);
-  elevator.requestStop(-2);
+  const elevator = new TestElevator(0, 1);
+  elevator.schedule({ kind: "destination", floor: -2 });
   const floors = [0, -1, -2];
   floors.forEach(floor => {
     elevator.step();
@@ -122,15 +129,14 @@ test("an elevator travels down through ground level to a bunker", () => {
     assert.equal(state.isWaiting, floor === -2);
     assert.equal(state.direction, floor === -2 ? "idle" : "down");
   });
-  assert.deepEqual(elevator.snapshot().pendingStops, []);
+  assert.deepEqual(elevator.snapshot().pendingRequests, []);
 });
 
 test("opposite hall requests remain separate while repeated presses deduplicate", () => {
-  const elevator = new Elevator(0, -4);
-  elevator.requestPickup({ floor: -2, direction: "up" });
-  elevator.requestPickup({ floor: -2, direction: "down" });
-  elevator.requestPickup({ floor: -2, direction: "up" });
-  assert.deepEqual(elevator.snapshot().pendingStops, [-2]);
+  const elevator = new TestElevator(0, -4);
+  elevator.schedule({ kind: "pickup", floor: -2, direction: "up" });
+  elevator.schedule({ kind: "pickup", floor: -2, direction: "down" });
+  elevator.schedule({ kind: "pickup", floor: -2, direction: "up" });
   assert.deepEqual(elevator.snapshot().pendingRequests, [
     { kind: "pickup", floor: -2, direction: "up" },
     { kind: "pickup", floor: -2, direction: "down" },
@@ -138,12 +144,12 @@ test("opposite hall requests remain separate while repeated presses deduplicate"
 });
 
 test("a pickup fits into a later compatible route segment without changing earlier queued stops", () => {
-  const elevator = new Elevator(0, 1);
-  elevator.requestStop(6);
-  elevator.requestStop(8);
-  elevator.requestStop(0);
+  const elevator = new TestElevator(0, 1);
+  elevator.schedule({ kind: "destination", floor: 6 });
+  elevator.schedule({ kind: "destination", floor: 8 });
+  elevator.schedule({ kind: "destination", floor: 0 });
 
-  elevator.requestPickup({ floor: 3, direction: "down" });
+  elevator.schedule({ kind: "pickup", floor: 3, direction: "down" });
 
   assert.deepEqual(elevator.snapshot().pendingRequests, [
     { kind: "destination", floor: 6 },
@@ -154,9 +160,9 @@ test("a pickup fits into a later compatible route segment without changing earli
 });
 
 test("pickup service satisfies its cabin destination while cabin-only service preserves the pickup", () => {
-  const pickupFirst = new Elevator(0, 0);
-  pickupFirst.requestPickup({ floor: 3, direction: "up" });
-  pickupFirst.requestStop(3);
+  const pickupFirst = new TestElevator(0, 0);
+  pickupFirst.schedule({ kind: "pickup", floor: 3, direction: "up" });
+  pickupFirst.schedule({ kind: "destination", floor: 3 });
   pickupFirst.step();
   pickupFirst.step();
   pickupFirst.step();
@@ -164,9 +170,9 @@ test("pickup service satisfies its cabin destination while cabin-only service pr
   assert.equal(pickupFirst.snapshot().pickupDirection, "up");
   assert.deepEqual(pickupFirst.snapshot().pendingRequests, []);
 
-  const destinationFirst = new Elevator(0, 0);
-  destinationFirst.requestStop(3);
-  destinationFirst.requestPickup({ floor: 3, direction: "up" });
+  const destinationFirst = new TestElevator(0, 0);
+  destinationFirst.schedule({ kind: "destination", floor: 3 });
+  destinationFirst.schedule({ kind: "pickup", floor: 3, direction: "up" });
   destinationFirst.step();
   destinationFirst.step();
   destinationFirst.step();
@@ -178,15 +184,15 @@ test("pickup service satisfies its cabin destination while cabin-only service pr
   ]);
 });
 
-test("extra hall-call fields cannot override the internal pickup request or leak into snapshots", () => {
+test("the pickup is derived from the passenger's trip fields", () => {
   const elevator = new Elevator(0, 0);
-  const call = {
+  const passenger = Object.assign(new Passenger(1, 0), {
     kind: "destination",
-    floor: 1,
-    direction: "down" as const,
+    floor: 8,
+    direction: "up" as const,
     metadata: { label: "caller-owned" },
-  };
-  elevator.requestPickup(call);
+  });
+  elevator.enqueuePickup(passenger);
   assert.deepEqual(elevator.snapshot().pendingRequests, [
     { kind: "pickup", floor: 1, direction: "down" },
   ]);
@@ -196,9 +202,9 @@ test("extra hall-call fields cannot override the internal pickup request or leak
 });
 
 test("nearest-stop routing can serve floor zero and become idle", () => {
-  const elevator = new Elevator(0, 1, 7, nearestStopFirst);
-  elevator.requestStop(0);
-  elevator.requestStop(4);
+  const elevator = new TestElevator(0, 1, 7, nearestStopFirst);
+  elevator.schedule({ kind: "destination", floor: 0 });
+  elevator.schedule({ kind: "destination", floor: 4 });
   elevator.step();
   assert.equal(elevator.snapshot().currentFloor, 0);
   assert.equal(elevator.snapshot().isWaiting, true);
@@ -210,26 +216,13 @@ test("nearest-stop routing can serve floor zero and become idle", () => {
 });
 
 test("request snapshots cannot mutate pending pickup floors, directions, or membership", () => {
-  const elevator = new Elevator(0, -3);
-  elevator.requestPickup({ floor: -1, direction: "up" });
+  const elevator = new TestElevator(0, -3);
+  elevator.schedule({ kind: "pickup", floor: -1, direction: "up" });
   const snapshot = elevator.snapshot();
   (snapshot.pendingRequests[0] as { floor: number }).floor = 8;
   (snapshot.pendingRequests[0] as { direction: TravelDirection }).direction = "down";
   (snapshot.pendingRequests as unknown[]).pop();
-  (snapshot.pendingStops as number[]).push(7);
   assert.deepEqual(elevator.snapshot().pendingRequests, [
     { kind: "pickup", floor: -1, direction: "up" },
-  ]);
-  assert.deepEqual(elevator.snapshot().pendingStops, [-1]);
-});
-
-test("changing a supplied hall call cannot change the queued pickup", () => {
-  const elevator = new Elevator(0, -3);
-  const call: { floor: number; direction: TravelDirection } = { floor: -1, direction: "down" };
-  elevator.requestPickup(call);
-  call.floor = 9;
-  call.direction = "up";
-  assert.deepEqual(elevator.snapshot().pendingRequests, [
-    { kind: "pickup", floor: -1, direction: "down" },
   ]);
 });

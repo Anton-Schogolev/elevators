@@ -10,7 +10,7 @@ export interface AssignmentStrategy {
 export const nearestIdleFirst: AssignmentStrategy = {
   choose(elevators, call) {
     const idle = elevators.filter(elevator =>
-      elevator.pendingStops.length === 0 && !elevator.isWaiting);
+      elevator.pendingRequests.length === 0 && !elevator.isWaiting);
     const candidates = idle.length > 0 ? idle : elevators;
     return candidates.reduce((best, elevator) => {
       const distance = floorDistance(elevator.currentFloor, call.floor);
@@ -24,7 +24,7 @@ export const nearestIdleFirst: AssignmentStrategy = {
 export const directionAware: AssignmentStrategy = {
   choose(elevators, call) {
     const compatible = elevators.filter(elevator =>
-      !elevator.isWaiting && elevator.pendingStops.length > 0 &&
+      !elevator.isWaiting && elevator.pendingRequests.length > 0 &&
       elevator.direction === call.direction &&
       (call.direction === "up"
         ? elevator.currentFloor < call.floor

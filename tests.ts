@@ -4,7 +4,7 @@ import { Elevator } from "./src/elevator.ts";
 import { ElevatorController } from "./src/controller.ts";
 import { Passenger } from "./src/passenger.ts";
 import { directionAware, nearestIdleFirst, type AssignmentStrategy } from "./src/assignment-strategies.ts";
-import { firstRequestedFirst, nearestStopFirst } from "./src/stop-strategies.ts";
+import { firstRequestedFirst, nearestStopFirst, type StopRequest } from "./src/stop-strategies.ts";
 
 test("a passenger is picked up on the tick after arrival and exits at their destination", () => {
   const elevator = new Elevator(42, 0);
@@ -21,7 +21,7 @@ test("a passenger is picked up on the tick after arrival and exits at their dest
   building.step();
   assert.equal(elevator.snapshot().currentFloor, 2);
   assert.equal(elevator.snapshot().passengerCount, 1);
-  assert.deepEqual(elevator.snapshot().pendingStops, [4]);
+  assert.deepEqual(elevator.snapshot().pendingRequests.map(request => request.floor), [4]);
 
   building.step();
   building.step();
@@ -29,7 +29,7 @@ test("a passenger is picked up on the tick after arrival and exits at their dest
   assert.equal(elevator.snapshot().passengerCount, 1);
   building.step();
   assert.equal(elevator.snapshot().passengerCount, 0);
-  assert.deepEqual(elevator.snapshot().pendingStops, []);
+  assert.deepEqual(elevator.snapshot().pendingRequests, []);
 });
 
 test("a passenger at the elevator's current floor boards before the elevator advances", () => {
@@ -39,7 +39,7 @@ test("a passenger at the elevator's current floor boards before the elevator adv
   building.step([new Passenger(4, -1)]);
   assert.equal(elevator.snapshot().currentFloor, 4);
   assert.equal(elevator.snapshot().passengerCount, 1);
-  assert.deepEqual(elevator.snapshot().pendingStops, [-1]);
+  assert.deepEqual(elevator.snapshot().pendingRequests.map(request => request.floor), [-1]);
 
   building.step();
   assert.equal(elevator.snapshot().currentFloor, 3);
@@ -51,12 +51,12 @@ test("an on-route passenger is picked up and dropped off before the earlier dest
 
   building.step([new Passenger(1, 6)]);
   building.step([new Passenger(3, 5)]);
-  assert.deepEqual(elevator.snapshot().pendingStops, [3, 6]);
+  assert.deepEqual(elevator.snapshot().pendingRequests.map(request => request.floor), [3, 6]);
 
   building.step();
   assert.equal(elevator.snapshot().pickupDirection, "up");
   building.step();
-  assert.deepEqual(elevator.snapshot().pendingStops, [5, 6]);
+  assert.deepEqual(elevator.snapshot().pendingRequests.map(request => request.floor), [5, 6]);
 
   building.step();
   building.step();
@@ -64,7 +64,7 @@ test("an on-route passenger is picked up and dropped off before the earlier dest
   const firstDropOff = elevator.snapshot();
   assert.equal(firstDropOff.currentFloor, 5);
   assert.equal(firstDropOff.passengerCount, 1);
-  assert.deepEqual(firstDropOff.pendingStops, [6]);
+  assert.deepEqual(firstDropOff.pendingRequests.map(request => request.floor), [6]);
 });
 
 test("an opposite-direction pickup waits until the car finishes its current route segment", () => {
@@ -73,7 +73,7 @@ test("an opposite-direction pickup waits until the car finishes its current rout
 
   building.step([new Passenger(1, 6)]);
   building.step([new Passenger(3, 2)]);
-  assert.deepEqual(elevator.snapshot().pendingStops, [6, 3]);
+  assert.deepEqual(elevator.snapshot().pendingRequests.map(request => request.floor), [6, 3]);
 
   building.step();
   const passing = elevator.snapshot();
@@ -99,7 +99,7 @@ test("an opposite-direction pickup waits even if requested while the car passes 
   building.step([new Passenger(3, 2)]);
   const state = elevator.snapshot();
   assert.equal(state.currentFloor, 4);
-  assert.deepEqual(state.pendingStops, [6, 3]);
+  assert.deepEqual(state.pendingRequests.map(request => request.floor), [6, 3]);
 });
 
 test("the nearest elevator serves the trip using its supplied ID", () => {
@@ -152,7 +152,7 @@ test("direction-aware assignment can schedule a pickup along a full elevator's r
   assert.equal(directionalSpare.snapshot().currentFloor, 2);
   assert.equal(idleFirstFull.snapshot().currentFloor, 2);
   assert.equal(idleFirstSpare.snapshot().currentFloor, 3);
-  assert.deepEqual(directionalFull.snapshot().pendingStops, [6, 3]);
+  assert.deepEqual(directionalFull.snapshot().pendingRequests.map(request => request.floor), [6, 3]);
 
   directional.step(); // The full car reaches floor 3.
   directional.step(); // The passenger cannot board.
@@ -163,7 +163,7 @@ test("direction-aware assignment can schedule a pickup along a full elevator's r
   directional.step();
   assert.equal(directionalFull.snapshot().passengerCount, 1);
   assert.equal(directionalSpare.snapshot().passengerCount, 1);
-  assert.deepEqual(directionalSpare.snapshot().pendingStops, [5]);
+  assert.deepEqual(directionalSpare.snapshot().pendingRequests.map(request => request.floor), [5]);
 });
 
 test("the elevator's stop strategy controls the order of assigned passenger pickups", () => {
@@ -176,9 +176,9 @@ test("the elevator's stop strategy controls the order of assigned passenger pick
   buildings.forEach(building => {
     building.step([new Passenger(4, 5), new Passenger(1, -1)]);
   });
-  assert.deepEqual(fifoElevator.snapshot().pendingStops, [4, 1]);
+  assert.deepEqual(fifoElevator.snapshot().pendingRequests.map(request => request.floor), [4, 1]);
   assert.equal(fifoElevator.snapshot().isWaiting, false);
-  assert.deepEqual(nearestElevator.snapshot().pendingStops, [4]);
+  assert.deepEqual(nearestElevator.snapshot().pendingRequests.map(request => request.floor), [4]);
   assert.equal(nearestElevator.snapshot().pickupDirection, "down");
 });
 
@@ -195,22 +195,35 @@ test("passengers heading in the same direction share a pickup and board in arriv
 
   assert.equal(assignments, 1);
   assert.equal(elevator.snapshot().passengerCount, 2);
-  assert.deepEqual(elevator.snapshot().pendingStops, [3, 4]);
+  assert.deepEqual(elevator.snapshot().pendingRequests.map(request => request.floor), [3, 4]);
 });
 
-test("opposite-direction passengers on the same floor board at separate pickups", () => {
-  const elevator = new Elevator(42, 0);
+test("the car leaves and returns for an opposite-direction pickup on the same floor", () => {
+  const elevator = new Elevator(1, 1);
   const building = new ElevatorController([elevator]);
 
-  building.step([new Passenger(1, 2), new Passenger(1, -1)]);
-  assert.equal(elevator.snapshot().pickupDirection, "up");
+  building.step([new Passenger(2, 1), new Passenger(2, 3)]);
+  assert.equal(elevator.snapshot().pickupDirection, "down");
+  building.step();
+  const firstBoarding = elevator.snapshot();
+  assert.equal(firstBoarding.passengerCount, 1);
+  assert.deepEqual(firstBoarding.pendingRequests.map(request => request.floor), [1, 2]);
+
+  building.step();
+  assert.equal(elevator.snapshot().currentFloor, 1);
+  building.step();
+  assert.equal(elevator.snapshot().passengerCount, 0);
+
+  building.step();
+  const secondArrival = elevator.snapshot();
+  assert.equal(secondArrival.currentFloor, 2);
+  assert.equal(secondArrival.pickupDirection, "up");
   building.step();
   assert.equal(elevator.snapshot().passengerCount, 1);
   building.step();
-  assert.equal(elevator.snapshot().pickupDirection, "down");
+  assert.equal(elevator.snapshot().currentFloor, 3);
   building.step();
-  assert.equal(elevator.snapshot().passengerCount, 2);
-  assert.deepEqual(elevator.snapshot().pendingStops, [2, -1]);
+  assert.equal(elevator.snapshot().passengerCount, 0);
 });
 
 test("a passenger left behind by a full car is picked up without resubmitting", () => {
@@ -226,7 +239,7 @@ test("a passenger left behind by a full car is picked up without resubmitting", 
   building.step([new Passenger(0, 1), new Passenger(0, 2)]);
   building.step();
   assert.equal(elevator.snapshot().currentFloor, 1);
-  assert.deepEqual(elevator.snapshot().pendingStops, []);
+  assert.deepEqual(elevator.snapshot().pendingRequests, []);
   assert.deepEqual(assignments, [{ floor: 0, passengerCount: 0 }]);
 
   building.step();
@@ -240,7 +253,7 @@ test("a passenger left behind by a full car is picked up without resubmitting", 
   assert.equal(elevator.snapshot().pickupDirection, "up");
   building.step();
   assert.equal(elevator.snapshot().passengerCount, 1);
-  assert.deepEqual(elevator.snapshot().pendingStops, [2]);
+  assert.deepEqual(elevator.snapshot().pendingRequests.map(request => request.floor), [2]);
 });
 
 test("passengers exiting at a pickup free seats before boarding", () => {
@@ -254,7 +267,7 @@ test("passengers exiting at a pickup free seats before boarding", () => {
 
   assert.equal(elevator.snapshot().currentFloor, 1);
   assert.equal(elevator.snapshot().passengerCount, 1);
-  assert.deepEqual(elevator.snapshot().pendingStops, [2]);
+  assert.deepEqual(elevator.snapshot().pendingRequests.map(request => request.floor), [2]);
 });
 
 test("a same-floor trip does not create a pickup", () => {
@@ -264,7 +277,7 @@ test("a same-floor trip does not create a pickup", () => {
   building.step([new Passenger(8, 8)]);
   assert.equal(elevator.snapshot().currentFloor, 0);
   assert.equal(elevator.snapshot().passengerCount, 0);
-  assert.deepEqual(elevator.snapshot().pendingStops, []);
+  assert.deepEqual(elevator.snapshot().pendingRequests, []);
 });
 
 test("a building's snapshots cannot be used to remove elevators or change their state", () => {
@@ -272,7 +285,7 @@ test("a building's snapshots cannot be used to remove elevators or change their 
   building.step([new Passenger(3, 0)]);
   const before = building.snapshots();
   const snapshots = building.snapshots();
-  (snapshots[0].pendingStops as number[]).push(4);
+  (snapshots[0].pendingRequests as StopRequest[]).push({ kind: "destination", floor: 4 });
   (snapshots[0] as { currentFloor: number }).currentFloor = 3;
   (snapshots as unknown[]).pop();
   assert.deepEqual(building.snapshots(), before);
