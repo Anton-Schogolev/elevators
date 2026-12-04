@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test --test-isolation=none tests.ts tests/unit/*.test.ts",
+    "test:all": "node --test --test-isolation=none tests.ts tests/unit/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "test:main": "node --test --test-isolation=none tests.ts",
+    "test": "node --test --test-isolation=none tests.ts",
     "test:unit": "node --test --test-isolation=none tests/unit/*.test.ts"
   },
   "engines": {
