@@ -65,14 +65,12 @@ test("a current-floor request clears its pending stop, preserves the route, and 
   assert.equal(elevator.snapshot().currentFloor, 2);
 });
 
-test("serving a current-floor stop through a custom strategy preserves the last movement direction", () => {
+test("an elevator follows a custom strategy's insertion index", () => {
   const elevator = new TestElevator(0, 0, 7, {
-    choose: state => state.pendingRequests.find(request => request.floor === state.currentFloor)
-      ?? state.pendingRequests[0],
+    insertionIndex: () => 0,
   });
   elevator.schedule({ kind: "destination", floor: 4 });
   elevator.schedule({ kind: "destination", floor: 1 });
-  elevator.step();
   elevator.step();
   assert.equal(elevator.snapshot().currentFloor, 1);
   assert.equal(elevator.snapshot().isWaiting, true);
@@ -225,4 +223,56 @@ test("request snapshots cannot mutate pending pickup floors, directions, or memb
   assert.deepEqual(elevator.snapshot().pendingRequests, [
     { kind: "pickup", floor: -1, direction: "up" },
   ]);
+});
+
+test("pickup ETA accounts for the configured stop strategy without advancing the car", () => {
+  const fifo = new Elevator(0, 0, 7, firstRequestedFirst);
+  const nearest = new Elevator(0, 0, 7, nearestStopFirst);
+  for (const elevator of [fifo, nearest]) elevator.enqueuePickup(new Passenger(3, 5));
+
+  const before = fifo.snapshot();
+  assert.equal(fifo.howLongToReach({ floor: 1, direction: "up" }), 7);
+  assert.equal(nearest.howLongToReach({ floor: 1, direction: "up" }), 2);
+  assert.deepEqual(fifo.snapshot(), before);
+});
+
+test("pickup ETA counts only the stops before a new on-route pickup", () => {
+  const elevator = new Elevator(0, 0);
+  elevator.enqueuePickup(new Passenger(2, 8));
+  elevator.enqueuePickup(new Passenger(6, 8));
+
+  assert.equal(elevator.howLongToReach({ floor: 4, direction: "up" }), 6);
+  assert.deepEqual(elevator.snapshot().pendingRequests.map(request => request.floor), [2, 6]);
+});
+
+test("pickup ETA combines an earlier pickup with a later cabin stop at the same floor", () => {
+  const elevator = new TestElevator(0, 0, 7, firstRequestedFirst);
+  elevator.enqueuePickup(new Passenger(2, 8));
+  elevator.schedule({ kind: "destination", floor: 3 });
+  elevator.schedule({ kind: "destination", floor: 2 });
+
+  assert.equal(elevator.howLongToReach({ floor: 4, direction: "up" }), 7);
+});
+
+test("nearest-stop inserts a closer pickup without reordering earlier requests", () => {
+  const elevator = new Elevator(0, 0, 7, nearestStopFirst);
+  for (const floor of [-2, 3, 1]) elevator.enqueuePickup(new Passenger(floor, floor + 1));
+
+  assert.deepEqual(elevator.snapshot().pendingRequests.map(request => request.floor), [1, -2, 3]);
+  assert.equal(elevator.howLongToReach({ floor: -2, direction: "up" }), 6);
+  elevator.step();
+  assert.equal(elevator.snapshot().currentFloor, 1);
+  assert.equal(elevator.snapshot().pickupDirection, "up");
+});
+
+test("pickup ETA counts the current wait and a separate stop for the opposite direction", () => {
+  const elevator = new Elevator(0, 0);
+  elevator.enqueuePickup(new Passenger(0, 2));
+  assert.equal(elevator.howLongToReach({ floor: 0, direction: "up" }), 1);
+  assert.equal(elevator.howLongToReach({ floor: 0, direction: "down" }), 3);
+});
+
+test("an idle car on the pickup floor estimates one boarding tick", () => {
+  const elevator = new Elevator(0, 0);
+  assert.equal(elevator.howLongToReach({ floor: 0, direction: "up" }), 1);
 });

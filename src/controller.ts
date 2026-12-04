@@ -71,17 +71,25 @@ export class ElevatorController {
   }
 
   protected finishPickup(elevator: Elevator, result: PickupResult): void {
-    const key = hallCallKey({ floor: result.floor, direction: result.pickupDirection });
-    const pickup = this.pickups.get(key);
-    if (pickup?.elevator !== elevator) return;
-
-    if (result.leftBehind.length === 0) {
-      this.pickups.delete(key);
-    } else {
-      pickup.waiting = [...result.leftBehind];
-      pickup.elevator = undefined;
-      pickup.departingElevator = elevator;
-    }
+    result.forEach(({ waiting, retryAfterDeparture }, key) => {
+      const pickup = this.pickups.get(key);
+      if (pickup?.elevator === elevator) {
+        if (waiting.length === 0 && pickup.waiting.length === 0) {
+          this.pickups.delete(key);
+        } else {
+          pickup.waiting = [...waiting, ...pickup.waiting];
+          pickup.elevator = undefined;
+          pickup.departingElevator = retryAfterDeparture ? elevator : undefined;
+        }
+      } else if (waiting.length > 0) {
+        if (pickup) {
+          pickup.waiting = [...pickup.waiting, ...waiting];
+        } else {
+          const call = passengerPickup(waiting[0]);
+          if (call) this.pickups.set(key, { call, waiting: [...waiting] });
+        }
+      }
+    });
   }
 
   protected assignPickup(call: HallCall): Elevator | undefined {

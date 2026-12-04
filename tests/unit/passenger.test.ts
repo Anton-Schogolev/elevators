@@ -75,8 +75,9 @@ test("an elevator returns passengers left behind when it reaches capacity", () =
   elevator.enqueuePickup(second);
 
   const result = elevator.step();
-  assert.ok(result);
-  assert.deepEqual(result.leftBehind, [second]);
+  assert.deepEqual(result, new Map([
+    ["0:up", { waiting: [second], retryAfterDeparture: true }],
+  ]));
   assert.equal(elevator.snapshot().passengerCount, 1);
   assert.deepEqual(elevator.snapshot().pendingRequests.map(request => request.floor), [3]);
 });

@@ -1,10 +1,37 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Elevator } from "./src/elevator.ts";
+import { Elevator, type PickupResult } from "./src/elevator.ts";
 import { ElevatorController } from "./src/controller.ts";
 import { Passenger } from "./src/passenger.ts";
 import { directionAware, nearestIdleFirst, type AssignmentStrategy } from "./src/assignment-strategies.ts";
 import { firstRequestedFirst, nearestStopFirst, type StopRequest } from "./src/stop-strategies.ts";
+
+test("the controller requeues every directional pickup released in one elevator step", () => {
+  class ReleasingElevator extends Elevator {
+    protected release = true;
+
+    override step(): PickupResult | undefined {
+      if (!this.release) return super.step();
+      this.release = false;
+      return new Map([
+        ["1:up", { waiting: [new Passenger(1, 2)] }],
+        ["1:down", { waiting: [new Passenger(1, 0)] }],
+      ]);
+    }
+  }
+
+  const receiver = new Elevator(1, 0);
+  const building = new ElevatorController([new ReleasingElevator(0, -5), receiver], {
+    choose: () => 1,
+  });
+  building.step();
+  building.step();
+
+  assert.equal(receiver.snapshot().pickupDirection, "up");
+  assert.deepEqual(receiver.snapshot().pendingRequests, [
+    { kind: "pickup", floor: 1, direction: "down" },
+  ]);
+});
 
 test("a passenger is picked up on the tick after arrival and exits at their destination", () => {
   const elevator = new Elevator(42, 0);
@@ -152,7 +179,7 @@ test("direction-aware assignment can schedule a pickup along a full elevator's r
   assert.equal(directionalSpare.snapshot().currentFloor, 2);
   assert.equal(idleFirstFull.snapshot().currentFloor, 2);
   assert.equal(idleFirstSpare.snapshot().currentFloor, 3);
-  assert.deepEqual(directionalFull.snapshot().pendingRequests.map(request => request.floor), [6, 3]);
+  assert.deepEqual(directionalFull.snapshot().pendingRequests.map(request => request.floor), [3, 6]);
 
   directional.step(); // The full car reaches floor 3.
   directional.step(); // The passenger cannot board.

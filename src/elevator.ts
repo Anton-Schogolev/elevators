@@ -1,14 +1,15 @@
 import { routeInsertion, type StopRequest, type StopStrategy } from "./stop-strategies.ts";
-import { hallCallKey, passengerPickup, type TravelDirection } from "./hall-call.ts";
+import { hallCallKey, passengerPickup, type HallCall, type TravelDirection } from "./hall-call.ts";
+import { floorDistance } from "./floors.ts";
 import type { Passenger } from "./passenger.ts";
 
 export type Direction = TravelDirection | "idle";
 
-export interface PickupResult {
-  readonly floor: number;
-  readonly pickupDirection: TravelDirection;
-  readonly leftBehind: readonly Passenger[];
-}
+// Keys come from hallCallKey. An empty queue acknowledges a completed pickup.
+export type PickupResult = ReadonlyMap<string, {
+  readonly waiting: readonly Passenger[];
+  readonly retryAfterDeparture?: boolean;
+}>;
 
 export interface ElevatorSnapshot {
   readonly id: number;
@@ -67,6 +68,31 @@ export class Elevator {
     }
   }
 
+  // Estimate ticks through the pickup's waiting step using the current queue.
+  howLongToReach(call: HallCall): number {
+    const atPickupFloor = call.floor === this.currentFloor;
+    if (atPickupFloor && call.direction === this.pickupDirection) return 1;
+
+    const pickup: StopRequest = { ...call, kind: "pickup" };
+    const queuedIndex = this.requestIndex(pickup);
+    const index = queuedIndex === -1
+      ? this.stopStrategy.insertionIndex?.(this.currentFloor, this.requests, pickup)
+      : queuedIndex;
+    if (queuedIndex === -1 && atPickupFloor && this.canStartPickup(index)) return 1;
+
+    const pickupFloors = new Set<number>();
+    const stops = this.requests.slice(0, index).filter(stop => {
+      if (stop.kind === "pickup") pickupFloors.add(stop.floor);
+      return stop.kind === "pickup" || !pickupFloors.has(stop.floor);
+    });
+    stops.push(pickup);
+
+    return stops.reduce((ticks, stop, position) => {
+      const from = stops[position - 1]?.floor ?? this.currentFloor;
+      return ticks + Math.max(1, floorDistance(from, stop.floor)) + 1;
+    }, this.isWaiting ? 1 : 0);
+  }
+
   protected unloadAtStop(): void {
     this.passengers.forEach(passenger => {
       if (passenger.targetFloor === this.currentFloor) this.passengers.delete(passenger.id);
@@ -90,7 +116,7 @@ export class Elevator {
       this.passengers.set(passenger.id, passenger);
     });
     this.pickups.delete(key);
-    return { floor: this.currentFloor, pickupDirection: direction, leftBehind: waiting.slice(boardingCount) };
+    return new Map([[key, { waiting: waiting.slice(boardingCount), retryAfterDeparture: true }]]);
   }
 
   step(): PickupResult | undefined {
@@ -101,7 +127,7 @@ export class Elevator {
       this.pickupDirection = undefined;
       return pickup;
     }
-    const target = this.stopStrategy.choose(this.snapshot());
+    const target = this.requests[0];
     if (target === undefined) return undefined;
 
     if (target.floor !== this.currentFloor) {
@@ -114,15 +140,20 @@ export class Elevator {
 
   protected schedule(request: StopRequest, boardingDirection?: TravelDirection): void {
     const index = this.stopStrategy.insertionIndex?.(this.currentFloor, this.requests, request, boardingDirection);
-    if (request.floor === this.currentFloor && (request.kind === "destination" ||
-      this.pickupDirection === request.direction ||
-      (this.pickupDirection === undefined && (index === undefined || index === 0)))) {
+    const canServeAtCurrentFloor = request.kind === "destination" ||
+      request.direction === this.pickupDirection || this.canStartPickup(index);
+
+    if (request.floor === this.currentFloor && canServeAtCurrentFloor) {
       this.serve(request);
       return;
     }
     if (this.requestIndex(request) === -1) {
       this.requests.splice(index ?? this.requests.length, 0, request);
     }
+  }
+
+  private canStartPickup(index: number | undefined): boolean {
+    return this.pickupDirection === undefined && (index === undefined || index === 0);
   }
 
   protected requestIndex(request: StopRequest): number {

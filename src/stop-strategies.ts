@@ -1,4 +1,3 @@
-import type { ElevatorSnapshot } from "./elevator.ts";
 import type { TravelDirection } from "./hall-call.ts";
 import { floorDistance } from "./floors.ts";
 
@@ -7,19 +6,14 @@ export type StopRequest =
   | { readonly kind: "pickup"; readonly floor: number; readonly direction: TravelDirection };
 
 export interface StopStrategy {
-  // Return a pending request, or undefined only when there is no work.
-  choose(elevator: ElevatorSnapshot): StopRequest | undefined;
   // Return an insertion index. Strategies without this method append new requests.
   insertionIndex?(currentFloor: number, pending: readonly StopRequest[], request: StopRequest,
     boardingDirection?: TravelDirection): number;
 }
 
-export const firstRequestedFirst: StopStrategy = {
-  choose: elevator => elevator.pendingRequests[0],
-};
+export const firstRequestedFirst: StopStrategy = {};
 
 export const routeInsertion: StopStrategy = {
-  choose: firstRequestedFirst.choose,
   insertionIndex(currentFloor, pending, request, boardingDirection) {
     const segmentIndex = pending.findIndex((stop, index) => {
       const from = index === 0 ? currentFloor : pending[index - 1].floor;
@@ -42,13 +36,11 @@ export const routeInsertion: StopStrategy = {
 };
 
 export const nearestStopFirst: StopStrategy = {
-  choose(elevator) {
-    return elevator.pendingRequests.reduce<StopRequest | undefined>((nearest, request) => {
-      if (nearest === undefined || floorDistance(request.floor, elevator.currentFloor) <
-        floorDistance(nearest.floor, elevator.currentFloor)) {
-        return request;
-      }
-      return nearest;
-    }, undefined);
+  insertionIndex(currentFloor, pending, request) {
+    const index = pending.findIndex((stop, index) => {
+      const from = index === 0 ? currentFloor : pending[index - 1].floor;
+      return floorDistance(from, request.floor) < floorDistance(from, stop.floor);
+    });
+    return index === -1 ? pending.length : index;
   },
 };
