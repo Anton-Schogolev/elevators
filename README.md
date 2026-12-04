@@ -12,7 +12,7 @@ npm test
 npm run typecheck
 ```
 
-[Building scenarios](tests.ts) cover complete trips, on-route pickups, and different assignment and stop strategies. One edge case checks that a passenger left behind by a full car gets another pickup without having to call again. [Unit tests](tests/unit) cover the individual rules.
+`npm test` runs six [building stories](tests.ts), from a single trip to a second car picking up a passenger left behind by a full elevator. `npm run test:all` also runs the [detailed tests](tests/unit).
 
 ## Use
 
